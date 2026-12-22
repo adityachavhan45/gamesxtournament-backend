@@ -9,7 +9,7 @@ cd backend
 npm install
 copy .env.example .env      # (mac/linux: cp .env.example .env) then fill DB_* and JWT_SECRET
 npm run seed                # creates the database, all tables, the admin accounts and the starter games
-npm run dev                 # API on http://localhost:5000
+npm run dev                 # API on http://localhost:6001 (fixed in src/config.js)
 ```
 
 Then in another terminal run the frontend (`cd gamesxtournaments && npm run dev`) and open
@@ -51,7 +51,7 @@ Passwords: 8–72 characters with at least one letter and one number, stored as 
 A super admin can't set another super admin's password; each super admin changes their own.
 
 The frontend calls these as `/api/...` on its own domain; `next.config.ts` proxies them to
-`BACKEND_URL` (default `http://localhost:5000`). On the VPS, set `COOKIE_SECURE=true` (HTTPS).
+`BACKEND_URL` (must be `http://localhost:6001`). On the VPS, set `COOKIE_SECURE=true` (HTTPS).
 
 ### Games
 
@@ -99,9 +99,15 @@ optional `CLOUDINARY_FOLDER`) and restart the backend.
 | POST | /api/admin/tournaments | create (start time must be in the future; optional `image`) |
 | PUT | /api/admin/tournaments/:id | edit |
 | POST | /api/admin/tournaments/:id/cancel | cancel |
+| POST | /api/admin/tournaments/:id/registrations/:regId/remove | remove one team `{ reason? }`; refunds the entry fee, frees the slot, player may join again |
 | PUT | /api/admin/tournaments/:id/room | `{ roomId, roomPass }` publish room details |
-| PUT | /api/admin/tournaments/:id/results | `{ rows, markCompleted? }` save results (total points are calculated here) |
+| PUT | /api/admin/tournaments/:id/results | `{ rows, markCompleted? }` save results (total points and kill prizes are calculated here) |
 | DELETE | /api/admin/tournaments/:id | delete (cancel first if teams registered) |
+
+Prize types: `survivalBased` (prize pool + breakup by rank) and `killBased` (`perKillPrize` rupees per kill);
+at least one must be on. With both on, a team that wins a survival prize gets only that, and every other team gets
+kills x `perKillPrize`, paid on top of the prize pool. In results, send only the survival prize as `prize`; the
+saved `prize` is the full amount and `killPrize` is the part from kills.
 
 ### SEO
 

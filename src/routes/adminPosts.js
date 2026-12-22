@@ -18,10 +18,10 @@ function postsRouter(type) {
   const router = express.Router();
   router.use(requireAdmin);
 
-  /** The post with this id, only if it belongs to this type. */
-  async function load(rawId) {
-    const id = v.idParam(rawId);
-    const post = id ? await posts.find(id) : null;
+  /** The post with this slug or numeric id, only if it belongs to this type. Drafts included. */
+  async function load(key) {
+    const id = v.idParam(key);
+    const post = id ? await posts.find(id) : await posts.findBySlug(type, String(key));
     if (!post || post.type !== type) throw notFound("Post not found.");
     return post;
   }

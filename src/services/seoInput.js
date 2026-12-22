@@ -26,6 +26,9 @@ function parseSeo(body) {
   };
 }
 
+/** "new" is the admin's create page (/admin/games/new) and all-number slugs would be read as an id. */
+const isReserved = (slug) => slug === "new" || /^\d+$/.test(slug);
+
 /**
  * Final slug: the admin's own slug (must be free), or one generated from `source` (made unique).
  * `isTaken(slug)` → true if another record uses it.
@@ -33,10 +36,11 @@ function parseSeo(body) {
 async function resolveSlug(seo, source, isTaken, currentSlug = null) {
   if (!seo.slug && currentSlug) return currentSlug; // editing and the slug field was left empty: keep the URL
   if (seo.slug) {
+    if (isReserved(seo.slug)) throw badRequest(`The slug "${seo.slug}" can't be used. Choose another.`);
     if (await isTaken(seo.slug)) throw conflict(`The slug "${seo.slug}" is already used. Choose another.`);
     return seo.slug;
   }
-  return uniqueSlug(slugify(source) || "item", isTaken);
+  return uniqueSlug(slugify(source) || "item", async (s) => isReserved(s) || isTaken(s));
 }
 
 module.exports = { parseSeo, resolveSlug, LIMITS };

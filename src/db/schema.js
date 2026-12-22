@@ -95,6 +95,9 @@ CREATE TABLE IF NOT EXISTS tournaments (
   entry_fee       INT UNSIGNED NOT NULL DEFAULT 0,
   prize_pool      INT UNSIGNED NOT NULL DEFAULT 0,
   prize_breakup   TEXT         NOT NULL,
+  survival_based  TINYINT(1)   NOT NULL DEFAULT 1, -- prizes by placement (prize_pool + prize_breakup)
+  kill_based      TINYINT(1)   NOT NULL DEFAULT 0, -- prizes by kills (per_kill_prize); both can be on
+  per_kill_prize  INT UNSIGNED NOT NULL DEFAULT 0, -- rupees per kill
   per_kill_points INT UNSIGNED NOT NULL DEFAULT 0, -- unused (scoring is placement only); kept so older databases still match
   slots           SMALLINT UNSIGNED NOT NULL,
   filled_slots    SMALLINT UNSIGNED NOT NULL DEFAULT 0,
@@ -129,7 +132,8 @@ CREATE TABLE IF NOT EXISTS tournament_results (
   kills            SMALLINT UNSIGNED NOT NULL DEFAULT 0,
   placement_points INT UNSIGNED NOT NULL DEFAULT 0,
   total_points     INT UNSIGNED NOT NULL DEFAULT 0,
-  prize            INT UNSIGNED NOT NULL DEFAULT 0,
+  prize            INT UNSIGNED NOT NULL DEFAULT 0, -- full amount to pay
+  kill_prize       INT UNSIGNED NOT NULL DEFAULT 0, -- part of prize that came from kills
   PRIMARY KEY (id),
   KEY ix_results_tournament (tournament_id, position),
   CONSTRAINT fk_results_tournament FOREIGN KEY (tournament_id) REFERENCES tournaments (id) ON DELETE CASCADE
@@ -187,7 +191,10 @@ CREATE TABLE IF NOT EXISTS tournament_registrations (
   team_name     VARCHAR(40)  NOT NULL,
   players       TEXT         NOT NULL,
   entry_fee     INT UNSIGNED NOT NULL DEFAULT 0,
-  status        ENUM('paid','refunded') NOT NULL DEFAULT 'paid',
+  status        ENUM('paid','refunded','removed') NOT NULL DEFAULT 'paid', -- removed = by an admin, no fee to refund
+  removed_at    DATETIME     NULL, -- set when an admin removed the team (refunded or not)
+  remove_reason VARCHAR(200) NULL,
+  removed_by    INT UNSIGNED NULL,
   created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uq_reg_player (tournament_id, player_id),
@@ -265,6 +272,13 @@ const SEO_COLUMNS = [
 const ADDED_COLUMNS = [
   ["players", "wallet_balance", "INT UNSIGNED NOT NULL DEFAULT 0 AFTER game_ids"],
   ["tournaments", "image", "VARCHAR(500) NULL AFTER map"],
+  ["tournaments", "survival_based", "TINYINT(1) NOT NULL DEFAULT 1 AFTER prize_breakup"],
+  ["tournaments", "kill_based", "TINYINT(1) NOT NULL DEFAULT 0 AFTER survival_based"],
+  ["tournaments", "per_kill_prize", "INT UNSIGNED NOT NULL DEFAULT 0 AFTER kill_based"],
+  ["tournament_results", "kill_prize", "INT UNSIGNED NOT NULL DEFAULT 0 AFTER prize"],
+  ["tournament_registrations", "removed_at", "DATETIME NULL AFTER status"],
+  ["tournament_registrations", "remove_reason", "VARCHAR(200) NULL AFTER removed_at"],
+  ["tournament_registrations", "removed_by", "INT UNSIGNED NULL AFTER remove_reason"],
   ...SEO_COLUMNS.map(([c, d]) => ["games", c, d]),
   ...SEO_COLUMNS.map(([c, d]) => ["tournaments", c, d]),
 ];
@@ -290,6 +304,12 @@ async function ensureSchema(db) {
       [table, name],
     );
     if (!rows.length) await db.query(`ALTER TABLE \`${table}\` ${ddl}`);
+  }
+  const [[regStatus]] = await db.query(
+    "SELECT COLUMN_TYPE AS type FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tournament_registrations' AND COLUMN_NAME = 'status'",
+  );
+  if (!String(regStatus.type).includes("'removed'")) {
+    await db.query("ALTER TABLE tournament_registrations MODIFY COLUMN status ENUM('paid','refunded','removed') NOT NULL DEFAULT 'paid'");
   }
   await backfillSlugs(db);
 }

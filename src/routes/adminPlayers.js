@@ -40,7 +40,7 @@ router.get("/", async (req, res) => {
 // GET /api/admin/players/:id/wallet: balance + full history for one player
 router.get("/:id/wallet", async (req, res) => {
   const row = await load(req);
-  res.json({ player: toAdminPlayer(row), wallet: await summary(row.id, { txLimit: 500 }) });
+  res.json({ player: toAdminPlayer(row), wallet: await summary(row.id, { txLimit: 500, forAdmin: true }) });
 });
 
 // POST /api/admin/players/:id/wallet  { type: "prize"|"admin_credit"|"admin_debit", amount, note, tournamentId? }
@@ -62,7 +62,7 @@ router.post("/:id/wallet", async (req, res) => {
     }),
   );
   const fresh = await load(req);
-  res.json({ player: toAdminPlayer(fresh), wallet: await summary(fresh.id, { txLimit: 500 }) });
+  res.json({ player: toAdminPlayer(fresh), wallet: await summary(fresh.id, { txLimit: 500, forAdmin: true }) });
 });
 
 // POST /api/admin/players/:id/ban  { banned: boolean } : banning also logs them out everywhere

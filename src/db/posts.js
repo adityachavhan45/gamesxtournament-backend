@@ -112,6 +112,12 @@ async function find(id) {
   return rows[0] ? toPost(rows[0]) : null;
 }
 
+/** Admin lookup: drafts and scheduled posts too. */
+async function findBySlug(type, slug) {
+  const [rows] = await pool.query(`SELECT ${COLUMNS} FROM posts WHERE type = ? AND slug = ? LIMIT 1`, [type, slug]);
+  return rows[0] ? toPost(rows[0]) : null;
+}
+
 /** Words used by the public API under /api/posts/<type>/..., so no post may take them as its slug. */
 const RESERVED_SLUGS = new Set(["categories", "latest"]);
 
@@ -156,4 +162,4 @@ async function remove(id) {
   return res.affectedRows > 0;
 }
 
-module.exports = { listPublic, categories, latest, findPublic, related, listForSitemap, listAdmin, find, slugTaken, insert, update, setPublished, remove };
+module.exports = { listPublic, categories, latest, findPublic, related, listForSitemap, listAdmin, find, findBySlug, slugTaken, insert, update, setPublished, remove };

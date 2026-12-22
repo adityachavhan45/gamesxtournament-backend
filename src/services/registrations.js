@@ -16,6 +16,7 @@ function toRegistration(row) {
     players: parseJson(row.players, []),
     paymentStatus: row.status,
     entryFee: row.entry_fee,
+    ...(row.removed_at ? { removedAt: new Date(row.removed_at).toISOString(), removeReason: row.remove_reason || "" } : {}),
     createdAt: new Date(row.created_at).toISOString(),
   };
 }
@@ -50,8 +51,10 @@ async function join(playerId, tournamentId, body) {
     if (t.status !== "upcoming") throw conflict("Registrations are closed for this tournament.");
     if (t.filled_slots >= t.slots) throw conflict("All slots are full.");
     const { teamName, players } = parseJoin(body, t.team_size);
-    const [mine] = await conn.query("SELECT id FROM tournament_registrations WHERE tournament_id = ? AND player_id = ? LIMIT 1", [t.id, playerId]);
-    if (mine.length) throw conflict("You have already joined this tournament.");
+    const [mine] = await conn.query("SELECT id, removed_at FROM tournament_registrations WHERE tournament_id = ? AND player_id = ? LIMIT 1", [t.id, playerId]);
+    if (mine.length && !mine[0].removed_at) throw conflict("You have already joined this tournament.");
+    // Removed earlier by an admin: joining again replaces the old entry. It gets a new id, so its fee/refund/prize references are new too.
+    if (mine.length) await conn.query("DELETE FROM tournament_registrations WHERE id = ?", [mine[0].id]);
     const [team] = await conn.query("SELECT id FROM tournament_registrations WHERE tournament_id = ? AND team_name = ? LIMIT 1", [t.id, teamName]);
     if (team.length) throw conflict("Team name already taken in this tournament.");
 
@@ -70,6 +73,40 @@ async function join(playerId, tournamentId, body) {
     await conn.query("UPDATE tournaments SET filled_slots = filled_slots + 1 WHERE id = ?", [t.id]);
     const [[row]] = await conn.query("SELECT * FROM tournament_registrations WHERE id = ?", [res.insertId]);
     return toRegistration(row);
+  });
+}
+
+/**
+ * Admin removes one team from an upcoming/live tournament and frees its slot, in one transaction.
+ * The registration row stays as a record until the player joins again:
+ * the entry fee always goes back to the wallet (status "refunded"; "removed" when there was no fee).
+ */
+async function removeOne(tournamentId, registrationId, { reason }, adminId) {
+  return inTransaction(async (conn) => {
+    const [[t]] = await conn.query("SELECT id, title, status FROM tournaments WHERE id = ? FOR UPDATE", [tournamentId]);
+    if (!t) throw new HttpError(404, "Tournament not found.");
+    if (t.status !== "upcoming" && t.status !== "live") throw conflict(`This tournament is ${t.status}. Players can't be removed now.`);
+    const [[r]] = await conn.query("SELECT * FROM tournament_registrations WHERE id = ? AND tournament_id = ? FOR UPDATE", [registrationId, t.id]);
+    if (!r) throw new HttpError(404, "Registration not found.");
+    if (r.status !== "paid") throw conflict("This player has already been removed.");
+
+    const refunded = r.entry_fee;
+    if (refunded) {
+      await applyTx(conn, r.player_id, refunded, {
+        type: "refund",
+        description: `Refund: ${t.title} (removed by admin)`,
+        tournamentId: t.id,
+        reference: `refund:${r.id}`,
+        adminId,
+      });
+    }
+    await conn.query("UPDATE tournament_registrations SET status = ?, removed_at = UTC_TIMESTAMP(), remove_reason = ?, removed_by = ? WHERE id = ?", [
+      refunded ? "refunded" : "removed", reason || null, adminId, r.id,
+    ]);
+    await conn.query("DELETE FROM tournament_results WHERE tournament_id = ? AND team_name = ?", [t.id, r.team_name]);
+    await conn.query("UPDATE tournaments SET filled_slots = filled_slots - 1 WHERE id = ? AND filled_slots > 0", [t.id]);
+    const [[row]] = await conn.query("SELECT * FROM tournament_registrations WHERE id = ?", [r.id]);
+    return { registration: toRegistration(row), refunded };
   });
 }
 
@@ -129,4 +166,4 @@ async function payPrizes(tournamentId, title, adminId) {
   return report;
 }
 
-module.exports = { toRegistration, roomFor, join, refundAll, payPrizes, ROOM_RELEASE_MS };
+module.exports = { toRegistration, roomFor, join, removeOne, refundAll, payPrizes, ROOM_RELEASE_MS };

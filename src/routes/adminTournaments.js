@@ -6,7 +6,7 @@ const pool = require("../db/pool");
 const { requireAdmin } = require("../middleware/adminAuth");
 const registrations = require("../services/registrations");
 const { conflict, notFound } = require("../lib/http");
-const { idParam } = require("../lib/validate");
+const { idParam, str } = require("../lib/validate");
 const { parseTournament, parseRoom, parseResults } = require("../services/tournamentInput");
 const { withImages, removeUnused, destroyIfUnused } = require("../services/images");
 const { parseSeo, resolveSlug } = require("../services/seoInput");
@@ -17,9 +17,10 @@ router.use(requireAdmin);
 const STATUSES = ["upcoming", "live", "completed", "cancelled"];
 const toAdmin = (row) => tournaments.toTournament(row, { withRoom: true });
 
+/** `:id` is the slug or the numeric id. */
 async function load(req) {
-  const id = idParam(req.params.id);
-  const row = id && (await tournaments.findRow(id));
+  const key = String(req.params.id);
+  const row = /^[a-z0-9-]{1,80}$/.test(key) ? await tournaments.findRowByKey(key) : null;
   if (!row) throw notFound("Tournament not found.");
   return row;
 }
@@ -34,7 +35,7 @@ router.get("/", async (req, res) => {
 // GET /api/admin/tournaments/stats: dashboard numbers
 router.get("/stats", async (req, res) => {
   const [[p]] = await pool.query("SELECT COUNT(*) AS n FROM players");
-  const [[r]] = await pool.query("SELECT COUNT(*) AS n FROM tournament_registrations WHERE created_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY");
+  const [[r]] = await pool.query("SELECT COUNT(*) AS n FROM tournament_registrations WHERE removed_at IS NULL AND created_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY");
   const [[m]] = await pool.query(
     `SELECT COALESCE(SUM(CASE WHEN type = 'entry_fee' THEN -amount WHEN type = 'refund' THEN -amount ELSE 0 END), 0) AS revenue,
             COALESCE(SUM(CASE WHEN type = 'prize' THEN amount ELSE 0 END), 0) AS prizes FROM wallet_transactions`,
@@ -54,11 +55,11 @@ router.get("/stats", async (req, res) => {
 router.get("/registrations/recent", async (req, res) => {
   const count = Math.min(50, Math.max(1, Number(req.query.count) || 8));
   const [rows] = await pool.query(
-    `SELECT g.*, t.title AS tournament_title, p.name AS player_name FROM tournament_registrations g
-       JOIN tournaments t ON t.id = g.tournament_id JOIN players p ON p.id = g.player_id ORDER BY g.id DESC LIMIT ?`,
+    `SELECT g.*, t.title AS tournament_title, t.slug AS tournament_slug, p.name AS player_name FROM tournament_registrations g
+       JOIN tournaments t ON t.id = g.tournament_id JOIN players p ON p.id = g.player_id WHERE g.removed_at IS NULL ORDER BY g.id DESC LIMIT ?`,
     [count],
   );
-  res.json({ registrations: rows.map((r) => ({ ...registrations.toRegistration(r), tournamentTitle: r.tournament_title, userName: r.player_name })) });
+  res.json({ registrations: rows.map((r) => ({ ...registrations.toRegistration(r), tournamentTitle: r.tournament_title, tournamentSlug: r.tournament_slug || undefined, userName: r.player_name })) });
 });
 
 // GET /api/admin/tournaments/:id: includes room details
@@ -101,16 +102,25 @@ router.post("/:id/cancel", async (req, res) => {
   res.json({ tournament: toAdmin(await tournaments.findRow(t.id)), refunded });
 });
 
-// GET /api/admin/tournaments/:id/registrations: all teams with player name/email and game IDs
+// GET /api/admin/tournaments/:id/registrations: all current teams (not the removed ones) with player name/email and game IDs
 router.get("/:id/registrations", async (req, res) => {
   const t = await load(req);
   const [rows] = await pool.query(
-    "SELECT g.*, p.name AS player_name, p.email AS player_email FROM tournament_registrations g JOIN players p ON p.id = g.player_id WHERE g.tournament_id = ? ORDER BY g.id",
+    "SELECT g.*, p.name AS player_name, p.email AS player_email FROM tournament_registrations g JOIN players p ON p.id = g.player_id WHERE g.tournament_id = ? AND g.removed_at IS NULL ORDER BY g.id",
     [t.id],
   );
   res.json({
     registrations: rows.map((r) => ({ ...registrations.toRegistration(r), tournamentTitle: t.title, userName: r.player_name, userEmail: r.player_email })),
   });
+});
+
+// POST /api/admin/tournaments/:id/registrations/:regId/remove  { reason?: string }: refunds the entry fee and frees the slot
+router.post("/:id/registrations/:regId/remove", async (req, res) => {
+  const t = await load(req);
+  const regId = idParam(req.params.regId);
+  if (!regId) throw notFound("Registration not found.");
+  const reason = str(req.body?.reason, "Reason", { max: 200, required: false });
+  res.json(await registrations.removeOne(t.id, regId, { reason }, req.admin.id));
 });
 
 // POST /api/admin/tournaments/:id/pay-prizes: credits each result's prize to the matching team's wallet (once per team)

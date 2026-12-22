@@ -14,7 +14,14 @@ async function start() {
   }
   // Creates any missing tables (safe to run every start). Default games come from `npm run seed`.
   await ensureSchema(pool);
-  app.listen(config.port, () => console.log(`API running on http://localhost:${config.port}`));
+  // Express 5 passes listen errors (e.g. port already in use) to this callback.
+  app.listen(config.port, (err) => {
+    if (err) {
+      console.error(err.code === "EADDRINUSE" ? `Port ${config.port} is already used by another program. Stop it, then start the API again.` : err);
+      process.exit(1);
+    }
+    console.log(`API running on http://localhost:${config.port}`);
+  });
 }
 
 start();

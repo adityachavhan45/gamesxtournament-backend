@@ -53,7 +53,15 @@ async function pendingWithdrawals(conn, playerId) {
 
 const TX_COLUMNS = "id, type, amount, balance_after, tournament_id, description, created_at";
 
-function toTx(row, playerId) {
+/** What the player reads in their own history: same entry, without mentioning the admin. The saved text stays as it is for admins. */
+function playerDescription(row) {
+  if (row.type === "admin_credit") return row.description.replace(/^Added by admin/, "Money added");
+  if (row.type === "admin_debit") return row.description.replace(/^Deducted by admin/, "Money deducted");
+  if (row.type === "refund") return row.description.replace(/\(removed by admin\)$/, "(removed from tournament)");
+  return row.description;
+}
+
+function toTx(row, playerId, { forAdmin = false } = {}) {
   return {
     id: String(row.id),
     userId: String(playerId),
@@ -61,7 +69,7 @@ function toTx(row, playerId) {
     amount: row.amount,
     balanceAfter: row.balance_after,
     ...(row.tournament_id ? { tournamentId: String(row.tournament_id) } : {}),
-    description: row.description,
+    description: forAdmin ? row.description : playerDescription(row),
     status: "success",
     createdAt: new Date(row.created_at).toISOString(),
   };
@@ -83,8 +91,8 @@ function toWithdrawal(row) {
   };
 }
 
-/** Balance, pending withdrawals, recent ledger and withdrawals for one player. */
-async function summary(playerId, { txLimit = 100 } = {}) {
+/** Balance, pending withdrawals, recent ledger and withdrawals for one player. `forAdmin` keeps the "by admin" wording. */
+async function summary(playerId, { txLimit = 100, forAdmin = false } = {}) {
   const [[p]] = await pool.query("SELECT wallet_balance FROM players WHERE id = ?", [playerId]);
   const pending = await pendingWithdrawals(pool, playerId);
   const [txs] = await pool.query(`SELECT ${TX_COLUMNS} FROM wallet_transactions WHERE player_id = ? ORDER BY id DESC LIMIT ?`, [playerId, txLimit]);
@@ -94,7 +102,7 @@ async function summary(playerId, { txLimit = 100 } = {}) {
     balance,
     pendingWithdrawal: pending,
     available: Math.max(0, balance - pending),
-    transactions: txs.map((t) => toTx(t, playerId)),
+    transactions: txs.map((t) => toTx(t, playerId, { forAdmin })),
     withdrawals: wds.map(toWithdrawal),
   };
 }

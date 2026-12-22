@@ -28,12 +28,11 @@ router.get("/", async (req, res) => {
   res.json({ games: await games.listWithCounts() });
 });
 
-// GET /api/admin/games/:id
+// GET /api/admin/games/:id  (slug or id)
 router.get("/:id", async (req, res) => {
-  const id = String(req.params.id);
-  const game = await games.find(id);
+  const game = await games.findByKey(String(req.params.id));
   if (!game) throw notFound("Game not found.");
-  res.json({ game: { ...game, tournamentCount: await games.tournamentCount(id) } });
+  res.json({ game: { ...game, tournamentCount: await games.tournamentCount(game.id) } });
 });
 
 // POST /api/admin/games

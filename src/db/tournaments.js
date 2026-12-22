@@ -3,7 +3,7 @@ const { toSeo } = require("./games");
 const { parseJson } = require("../lib/http");
 
 const COLUMNS =
-  "id, title, game_id, team_size, map, image, entry_fee, prize_pool, prize_breakup, slots, filled_slots, start_time, status, rules, room_id, room_pass, slug, meta_title, meta_description, focus_keyword, noindex, created_at, updated_at";
+  "id, title, game_id, team_size, map, image, entry_fee, prize_pool, prize_breakup, survival_based, kill_based, per_kill_prize, slots, filled_slots, start_time, status, rules, room_id, room_pass, slug, meta_title, meta_description, focus_keyword, noindex, created_at, updated_at";
 
 /** Row → Tournament. Room details are included only when `withRoom` (admin views). */
 function toTournament(row, { withRoom = false } = {}) {
@@ -17,6 +17,9 @@ function toTournament(row, { withRoom = false } = {}) {
     entryFee: row.entry_fee,
     prizePool: row.prize_pool,
     prizeBreakup: parseJson(row.prize_breakup, []),
+    survivalBased: !!row.survival_based,
+    killBased: !!row.kill_based,
+    perKillPrize: row.per_kill_prize,
     slots: row.slots,
     filledSlots: row.filled_slots,
     startTime: new Date(row.start_time).toISOString(),
@@ -38,10 +41,13 @@ function toResult(row) {
     tournamentId: String(row.tournament_id),
     rank: row.position,
     teamName: row.team_name,
+    // Name of the player who registered the team (missing if the team has no registration).
+    ...(row.player_name ? { playerName: row.player_name } : {}),
     kills: row.kills,
     placementPoints: row.placement_points,
     totalPoints: row.total_points,
     prize: row.prize,
+    killPrize: row.kill_prize,
   };
 }
 
@@ -128,13 +134,13 @@ async function listForSitemap() {
 
 function toRowValues(t) {
   const s = t.seo;
-  return [t.title, t.game, t.teamSize, t.map, t.image || null, t.entryFee, t.prizePool, JSON.stringify(t.prizeBreakup), t.slots, t.startTime, t.status, JSON.stringify(t.rules),
+  return [t.title, t.game, t.teamSize, t.map, t.image || null, t.entryFee, t.prizePool, JSON.stringify(t.prizeBreakup), t.survivalBased ? 1 : 0, t.killBased ? 1 : 0, t.perKillPrize, t.slots, t.startTime, t.status, JSON.stringify(t.rules),
     t.slug, s.metaTitle, s.metaDescription, s.focusKeyword, s.noindex ? 1 : 0];
 }
 
 async function insert(t, adminId) {
   const [res] = await pool.query(
-    "INSERT INTO tournaments (title, game_id, team_size, map, image, entry_fee, prize_pool, prize_breakup, slots, start_time, status, rules, slug, meta_title, meta_description, focus_keyword, noindex, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO tournaments (title, game_id, team_size, map, image, entry_fee, prize_pool, prize_breakup, survival_based, kill_based, per_kill_prize, slots, start_time, status, rules, slug, meta_title, meta_description, focus_keyword, noindex, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     [...toRowValues(t), adminId ?? null],
   );
   return res.insertId;
@@ -142,7 +148,7 @@ async function insert(t, adminId) {
 
 async function update(id, t) {
   await pool.query(
-    "UPDATE tournaments SET title = ?, game_id = ?, team_size = ?, map = ?, image = ?, entry_fee = ?, prize_pool = ?, prize_breakup = ?, slots = ?, start_time = ?, status = ?, rules = ?, slug = ?, meta_title = ?, meta_description = ?, focus_keyword = ?, noindex = ? WHERE id = ?",
+    "UPDATE tournaments SET title = ?, game_id = ?, team_size = ?, map = ?, image = ?, entry_fee = ?, prize_pool = ?, prize_breakup = ?, survival_based = ?, kill_based = ?, per_kill_prize = ?, slots = ?, start_time = ?, status = ?, rules = ?, slug = ?, meta_title = ?, meta_description = ?, focus_keyword = ?, noindex = ? WHERE id = ?",
     [...toRowValues(t), id],
   );
 }
@@ -161,7 +167,14 @@ async function remove(id) {
 }
 
 async function results(id) {
-  const [rows] = await pool.query("SELECT tournament_id, position, team_name, kills, placement_points, total_points, prize FROM tournament_results WHERE tournament_id = ? ORDER BY position, id", [id]);
+  const [rows] = await pool.query(
+    `SELECT r.tournament_id, r.position, r.team_name, r.kills, r.placement_points, r.total_points, r.prize, r.kill_prize, p.name AS player_name
+       FROM tournament_results r
+       LEFT JOIN tournament_registrations g ON g.tournament_id = r.tournament_id AND g.team_name = r.team_name
+       LEFT JOIN players p ON p.id = g.player_id
+      WHERE r.tournament_id = ? ORDER BY r.position, r.id`,
+    [id],
+  );
   return rows.map(toResult);
 }
 
@@ -173,8 +186,8 @@ async function replaceResults(id, rows, markCompleted) {
     await conn.query("DELETE FROM tournament_results WHERE tournament_id = ?", [id]);
     if (rows.length) {
       await conn.query(
-        "INSERT INTO tournament_results (tournament_id, position, team_name, kills, placement_points, total_points, prize) VALUES ?",
-        [rows.map((r) => [id, r.rank, r.teamName, r.kills, r.placementPoints, r.totalPoints, r.prize])],
+        "INSERT INTO tournament_results (tournament_id, position, team_name, kills, placement_points, total_points, prize, kill_prize) VALUES ?",
+        [rows.map((r) => [id, r.rank, r.teamName, r.kills, r.placementPoints, r.totalPoints, r.prize, r.killPrize])],
       );
     }
     if (markCompleted) await conn.query("UPDATE tournaments SET status = 'completed' WHERE id = ?", [id]);
