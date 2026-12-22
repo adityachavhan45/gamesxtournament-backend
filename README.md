@@ -120,3 +120,4 @@ created on every server start, so pulling new code never needs a manual migratio
 Not in the backend yet: player accounts, registrations/joining and payments (the frontend still keeps
 those in the browser), so room details aren't sent to players yet.
 "# gamesxtournament-frontend" 
+"# gamesxtournament-backend" 
