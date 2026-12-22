@@ -121,3 +121,4 @@ Not in the backend yet: player accounts, registrations/joining and payments (the
 those in the browser), so room details aren't sent to players yet.
 "# gamesxtournament-frontend" 
 "# gamesxtournament-backend" 
+"# gamesxtournament-backend" 
